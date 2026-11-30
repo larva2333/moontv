@@ -50,3 +50,7 @@ public/manifest.json
 public/workbox-*.js
 public/sw.js.map
 public/workbox-*.js.map
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*

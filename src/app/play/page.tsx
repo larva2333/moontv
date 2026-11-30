@@ -7,6 +7,7 @@ import Hls from 'hls.js';
 import { Heart } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   deleteFavorite,
@@ -196,6 +197,14 @@ function PlayPageClient() {
   const [isEpisodeSelectorCollapsed, setIsEpisodeSelectorCollapsed] =
     useState(false);
 
+  // 播放器控制栏快捷选集弹层
+  const [showEpisodePopover, setShowEpisodePopover] = useState(false);
+  const episodePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  // 全屏状态下的左上角返回按钮
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+  const [playerReadyTick, setPlayerReadyTick] = useState(0);
+
   // 换源加载状态
   const [isVideoLoading, setIsVideoLoading] = useState(true);
   const [videoLoadingStage, setVideoLoadingStage] = useState<
@@ -211,6 +220,109 @@ function PlayPageClient() {
 
   // Wake Lock 相关
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+
+  // 浏览器标签标题：剧集显示「第N集 · 片名」，集数前置避免长片名把集数挤出标签；电影只显示片名
+  const originalTitleRef = useRef('');
+  useEffect(() => {
+    originalTitleRef.current = document.title;
+    return () => {
+      if (originalTitleRef.current) document.title = originalTitleRef.current;
+    };
+  }, []);
+
+  useEffect(() => {
+    const name = videoTitle || '影片标题';
+    document.title =
+      totalEpisodes > 1 ? `第${currentEpisodeIndex + 1}集 · ${name}` : name;
+  }, [videoTitle, totalEpisodes, currentEpisodeIndex]);
+
+  // 点击播放器任意位置收起设置面板；点击弹层外收起快捷选集
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      const player = artPlayerRef.current;
+
+      // 设置按钮和面板本身除外，否则会刚打开就被关掉
+      if (player?.setting?.show) {
+        const inSettingControl = !!target.closest('.art-control-setting');
+        const inSettingPanel =
+          !!target.closest('.art-settings') ||
+          !!player.setting?.$parent?.contains?.(target);
+        if (!inSettingControl && !inSettingPanel) {
+          player.setting.show = false;
+        }
+      }
+
+      if (
+        showEpisodePopover &&
+        episodePopoverRef.current &&
+        !episodePopoverRef.current.contains(target) &&
+        !target.closest('.art-control-episode')
+      ) {
+        setShowEpisodePopover(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [showEpisodePopover]);
+
+  // 选集弹层挂到 body：网页全屏时播放器 z-index 9999，弹层需独立层级与定位
+  useEffect(() => {
+    if (!showEpisodePopover) return;
+    const el = episodePopoverRef.current;
+    if (!el) return;
+
+    const updatePosition = () => {
+      const rect = artRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const isWebFullscreen = !!artPlayerRef.current?.fullscreenWeb;
+      el.style.bottom = isWebFullscreen
+        ? '60px'
+        : `${Math.max(8, window.innerHeight - rect.bottom + 48)}px`;
+      el.style.right = isWebFullscreen
+        ? '8px'
+        : `${Math.max(8, window.innerWidth - rect.right + 8)}px`;
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    const player = artPlayerRef.current;
+    player?.on?.('fullscreenWeb', updatePosition);
+
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      player?.off?.('fullscreenWeb', updatePosition);
+    };
+  }, [showEpisodePopover]);
+
+  // 监听网页全屏与原生全屏状态，控制左上角返回按钮
+  // 直接读 DOM 状态，不依赖 Artplayer 的 getter（其 fullscreen getter 需等 loadedmetadata 才定义）
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const shell = artPlayerRef.current?.template?.$player as
+        | HTMLElement
+        | undefined;
+      const webFullscreen = !!shell?.classList.contains('art-fullscreen-web');
+      const nativeFullscreen = !!document.fullscreenElement;
+      setIsPlayerFullscreen(webFullscreen || nativeFullscreen);
+    };
+    const player = artPlayerRef.current;
+    player?.on?.('fullscreenWeb', syncFullscreen);
+    player?.on?.('fullscreen', syncFullscreen);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    window.addEventListener('resize', syncFullscreen);
+    // 播放器首次创建后主动同步一次
+    syncFullscreen();
+    return () => {
+      player?.off?.('fullscreenWeb', syncFullscreen);
+      player?.off?.('fullscreen', syncFullscreen);
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      window.removeEventListener('resize', syncFullscreen);
+    };
+  }, [playerReadyTick]);
 
   // -----------------------------------------------------------------------------
   // 工具函数（Utils）
@@ -1543,10 +1655,19 @@ function PlayPageClient() {
           {
             position: 'left',
             index: 13,
-            html: '<i class="art-icon flex"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" fill="currentColor"/></svg></i>',
+            html: '<i class="art-icon flex items-center justify-center" style="width:26px;height:26px"><svg width="26" height="26" viewBox="0 0 22 22" style="fill:currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M5 18l9-7-9-7v14zM15 5v12h2.5V5H15z"/></svg></i>',
             tooltip: '播放下一集',
             click: function () {
               handleNextEpisode();
+            },
+          },
+          {
+            position: 'right',
+            index: 29,
+            html: '<i class="art-icon art-control-episode flex"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="12" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="12" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg></i>',
+            tooltip: '选集',
+            click: function () {
+              setShowEpisodePopover((prev) => !prev);
             },
           },
         ],
@@ -1556,8 +1677,18 @@ function PlayPageClient() {
       // video 元素可能被 Artplayer.switch 替换，故用 MutationObserver 自动重挂
       const player = artPlayerRef.current;
       if (player) {
+        // 屏蔽单击播放/暂停时弹出的「Play」「Pause」提示：
+        // notice.show 对空串会隐藏，但 i18n.get 遇空串会回退成英文 key，故直接覆盖 get
+        if (player.i18n) {
+          const originalGet = player.i18n.get.bind(player.i18n);
+          player.i18n.get = (key: string) =>
+            key === 'Play' || key === 'Pause' ? '' : originalGet(key);
+        }
         attachDoubleClickGuard(player);
         startVideoSwapWatch(player);
+        // 播放器重建会清空容器，强制重挂返回按钮并重置全屏状态
+        setIsPlayerFullscreen(false);
+        setPlayerReadyTick((v) => v + 1);
       }
 
       // 监听播放器事件
@@ -1975,10 +2106,111 @@ function PlayPageClient() {
               }`}
             >
               <div className='relative w-full h-[300px] lg:h-full'>
+                {/* Artplayer 设置面板跟随站点主题，与选集面板一致 */}
+                <style
+                  dangerouslySetInnerHTML={{
+                    __html: `.moontv-player-shell .art-settings{background-color:rgba(255,255,255,.95)!important;backdrop-filter:blur(12px);border:1px solid rgba(229,231,235,.7);box-shadow:0 10px 25px -5px rgba(0,0,0,.15);color:#374151}.dark .moontv-player-shell .art-settings{background-color:rgba(17,24,39,.95)!important;border-color:rgba(55,65,81,.7);color:#e5e7eb}.moontv-player-shell .art-settings .art-setting-item{color:#374151}.dark .moontv-player-shell .art-settings .art-setting-item{color:#e5e7eb}.moontv-player-shell .art-settings .art-setting-item:hover{background-color:rgba(34,197,94,.12)}.moontv-player-shell .art-settings .art-setting-item-right-tooltip{color:#6b7280}.dark .moontv-player-shell .art-settings .art-setting-item-right-tooltip{color:#9ca3af}.moontv-player-shell .art-settings .art-setting-item-back{border-bottom-color:rgba(229,231,235,.8)}.dark .moontv-player-shell .art-settings .art-setting-item-back{border-bottom-color:rgba(55,65,81,.8)}.moontv-player-shell .art-settings .art-setting-range{background-color:rgba(0,0,0,.15)}.dark .moontv-player-shell .art-settings .art-setting-range{background-color:rgba(255,255,255,.2)}.art-back-fullscreen-exit{opacity:0;transition:opacity .2s ease}.art-video-player.art-hover .art-back-fullscreen-exit{opacity:1}`,
+                  }}
+                />
                 <div
                   ref={artRef}
-                  className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg'
+                  className='moontv-player-shell bg-black w-full h-full rounded-xl overflow-hidden shadow-lg'
                 ></div>
+
+                {/* 全屏时左上角返回按钮：挂进 .art-video-player 内部，两种全屏下都可见 */}
+                {isPlayerFullscreen &&
+                  artPlayerRef.current?.template?.$player &&
+                  createPortal(
+                    <button
+                      key={playerReadyTick}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const player = artPlayerRef.current;
+                        if (!player) return;
+                        if (player.fullscreenWeb) {
+                          player.fullscreenWeb = false;
+                        } else if (player.fullscreen) {
+                          player.fullscreen = false;
+                        }
+                        setIsPlayerFullscreen(false);
+                      }}
+                      className='art-back-fullscreen-exit absolute top-3 left-3 z-[100] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/75 text-white text-xs backdrop-blur-sm border border-white/20 transition-colors'
+                    >
+                      <svg
+                        className='w-4 h-4'
+                        viewBox='0 0 24 24'
+                        style={{ fill: 'none', stroke: 'currentColor' }}
+                      >
+                        <path
+                          strokeLinecap='round'
+                          strokeLinejoin='round'
+                          strokeWidth='2'
+                          d='M15 19l-7-7 7-7'
+                        />
+                      </svg>
+                      返回
+                    </button>,
+                    artPlayerRef.current.template.$player
+                  )}
+
+                {/* 播放器控制栏快捷选集弹层（挂到 body，兼容网页全屏） */}
+                {showEpisodePopover &&
+                  totalEpisodes > 1 &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <div
+                      ref={episodePopoverRef}
+                      className='fixed z-[10000] w-64 rounded-lg bg-white/95 dark:bg-gray-900/95 backdrop-blur-md border border-gray-200/70 dark:border-gray-700/70 shadow-xl p-3'
+                      style={{ bottom: 60, right: 8 }}
+                    >
+                      <div className='flex items-center justify-between mb-2'>
+                        <span className='text-xs font-semibold text-gray-700 dark:text-gray-200'>
+                          选集（共 {totalEpisodes} 集）
+                        </span>
+                        <button
+                          aria-label='关闭选集'
+                          onClick={() => setShowEpisodePopover(false)}
+                          className='text-gray-500 hover:text-gray-800 dark:hover:text-gray-100'
+                        >
+                          <svg
+                            className='w-4 h-4'
+                            fill='none'
+                            stroke='currentColor'
+                            viewBox='0 0 24 24'
+                          >
+                            <path
+                              strokeLinecap='round'
+                              strokeLinejoin='round'
+                              strokeWidth='2'
+                              d='M6 18L18 6M6 6l12 12'
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                      <div className='grid grid-cols-5 gap-1.5 max-h-64 overflow-y-auto'>
+                        {Array.from(
+                          { length: totalEpisodes },
+                          (_, i) => i + 1
+                        ).map((ep) => (
+                          <button
+                            key={ep}
+                            onClick={() => {
+                              handleEpisodeChange(ep - 1);
+                              setShowEpisodePopover(false);
+                            }}
+                            className={`h-8 rounded text-xs font-medium transition-colors ${
+                              currentEpisodeIndex === ep - 1
+                                ? 'bg-green-500 text-white'
+                                : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-green-100 dark:hover:bg-green-900/40'
+                            }`}
+                          >
+                            {ep}
+                          </button>
+                        ))}
+                      </div>
+                    </div>,
+                    document.body
+                  )}
 
                 {/* 换源加载蒙层 */}
                 {isVideoLoading && (

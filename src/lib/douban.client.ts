@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any,no-console */
 
 import { DoubanItem, DoubanResult } from './types';
-import { getDoubanProxyUrl } from './utils';
+import { buildDoubanProxyUrl, getDoubanProxyUrl } from './utils';
 
 interface DoubanCategoriesParams {
   kind: 'tv' | 'movie';
@@ -72,7 +72,7 @@ async function fetchWithTimeout(
   const finalUrl = fallbackProxy
     ? `${proxyUrl}${url}`
     : proxyUrl
-    ? `${proxyUrl}${encodeURIComponent(url)}`
+    ? buildDoubanProxyUrl(proxyUrl, url)
     : url;
 
   const fetchOptions: RequestInit = {

@@ -77,6 +77,18 @@ export function getDoubanProxyUrl(): string | null {
 }
 
 /**
+ * 拼接豆瓣代理地址：query 形式（以 = 结尾）需要编码，path 形式直接拼接
+ */
+export function buildDoubanProxyUrl(
+  proxyUrl: string,
+  targetUrl: string
+): string {
+  return proxyUrl.endsWith('=')
+    ? `${proxyUrl}${encodeURIComponent(targetUrl)}`
+    : `${proxyUrl}${targetUrl}`;
+}
+
+/**
  * 处理豆瓣 URL，如果设置了豆瓣代理则使用代理
  */
 export function processDoubanUrl(originalUrl: string): string {
@@ -85,7 +97,7 @@ export function processDoubanUrl(originalUrl: string): string {
   const proxyUrl = getDoubanProxyUrl();
   if (!proxyUrl) return originalUrl;
 
-  return `${proxyUrl}${encodeURIComponent(originalUrl)}`;
+  return buildDoubanProxyUrl(proxyUrl, originalUrl);
 }
 
 export function cleanHtmlTags(text: string): string {
