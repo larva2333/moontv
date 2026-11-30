@@ -199,6 +199,7 @@ function PlayPageClient() {
 
   // 播放器控制栏快捷选集弹层
   const [showEpisodePopover, setShowEpisodePopover] = useState(false);
+  const resetHideTimerRef = useRef<(() => void) | null>(null);
   const [episodeSortAsc, setEpisodeSortAsc] = useState(true);
   const [episodePage, setEpisodePage] = useState(0);
   const episodePopoverRef = useRef<HTMLDivElement | null>(null);
@@ -344,7 +345,6 @@ function PlayPageClient() {
     if (!player || !shell) return;
 
     let pos: { x: number; y: number } | null = null;
-    let lastMove = Date.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let keepTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -395,6 +395,7 @@ function PlayPageClient() {
       stopKeep();
       if (player.video?.paused) return;
       if (onOverlay()) return;
+      pos = null;
       // 三个部分一起收起
       setShowEpisodePopover(false);
       if (player.setting?.show) player.setting.show = false;
@@ -408,7 +409,6 @@ function PlayPageClient() {
     };
     const onMove = (event: MouseEvent) => {
       pos = { x: event.clientX, y: event.clientY };
-      lastMove = Date.now();
       if (player.video?.paused) return;
       const over = onOverlay();
       if (over) {
@@ -420,9 +420,16 @@ function PlayPageClient() {
         if (!inPlayer()) {
           dismiss(); // 移出播放器立即收起
         } else {
-          schedule(Math.max(0, 3000 - (Date.now() - lastMove)));
+          schedule(3000); // 鼠标移动重新计时满 3 秒
         }
       }
+    };
+
+    // 供弹窗打开时调用：清掉旧计时，重新给满 3 秒，避免残留计时瞬间关闭
+    resetHideTimerRef.current = () => {
+      cancel();
+      stopKeep();
+      schedule(3000);
     };
 
     document.addEventListener('mousemove', onMove);
@@ -431,6 +438,7 @@ function PlayPageClient() {
     return () => {
       cancel();
       stopKeep();
+      resetHideTimerRef.current = null;
       document.removeEventListener('mousemove', onMove);
       player.off('control', onControlSync);
     };
@@ -1779,6 +1787,7 @@ function PlayPageClient() {
             html: '<i class="art-icon art-control-episode flex"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="12" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="12" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/></svg></i>',
             tooltip: '选集',
             click: function () {
+              resetHideTimerRef.current?.();
               setShowEpisodePopover((prev) => !prev);
             },
           },
